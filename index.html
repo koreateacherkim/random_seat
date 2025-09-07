@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>랜덤 자리 바꾸기</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Jua', sans-serif;
+        }
+        .desk {
+            transition: all 0.3s ease-in-out;
+            transform-style: preserve-3d;
+        }
+        .desk-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            text-align: center;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+        }
+        .desk.flipped .desk-inner {
+            transform: rotateY(180deg);
+        }
+        .desk-front, .desk-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 0.5rem;
+        }
+        .desk-front {
+            background-color: #93c5fd; /* bg-blue-300 */
+        }
+        .desk-back {
+            background-color: #fca5a5; /* bg-red-300 */
+            color: white;
+            transform: rotateY(180deg);
+            font-size: 1.25rem;
+            font-weight: bold;
+        }
+        .spotlight {
+            box-shadow: 0 0 20px 15px rgba(255, 255, 0, 0.8);
+            transform: scale(1.1);
+            background-color: #fef08a; /* yellow-200 */
+        }
+        #countdown {
+            font-size: 15vw;
+            text-shadow: 0 0 20px white;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white flex items-center justify-center min-h-screen">
+    <div id="app" class="container mx-auto p-4 text-center">
+
+        <!-- 설정 화면 -->
+        <div id="setup-screen" class="space-y-8 max-w-lg mx-auto">
+            <h1 class="text-5xl font-bold text-yellow-300" style="text-shadow: 2px 2px 4px rgba(0,0,0,0.5);">✨ 두근두근 랜덤 자리 바꾸기 ✨</h1>
+            
+            <div>
+                <label for="excel-file" class="block mb-2 text-lg font-medium">1. 학생 명렬 엑셀 파일 업로드</label>
+                <input type="file" id="excel-file" accept=".xlsx, .xls" class="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100"/>
+                <p class="mt-1 text-sm text-gray-400">※ 엑셀 파일 형식: A열에 '이름', B열에 '성별'('남' 또는 '여')을 입력해주세요.</p>
+            </div>
+
+            <div>
+                <label class="block mb-2 text-lg font-medium">2. 책상 배열 선택</label>
+                <div class="flex justify-center gap-4">
+                    <input type="number" id="rows" placeholder="세로 (줄)" min="1" class="w-24 bg-slate-700 border border-slate-600 rounded-lg p-2 text-center" value="5">
+                    <span class="text-2xl">×</span>
+                    <input type="number" id="cols" placeholder="가로 (칸)" min="1" class="w-24 bg-slate-700 border border-slate-600 rounded-lg p-2 text-center" value="6">
+                </div>
+            </div>
+
+            <div>
+                <label class="block mb-2 text-lg font-medium">3. 자리 배치 유형 선택</label>
+                <div id="gender-options" class="flex justify-center gap-4 bg-slate-800 p-2 rounded-lg">
+                    <button data-value="mixed" class="gender-btn bg-sky-500 flex-1 py-2 rounded-md">남녀 합반</button>
+                    <button data-value="male" class="gender-btn bg-slate-600 flex-1 py-2 rounded-md">남자만</button>
+                    <button data-value="female" class="gender-btn bg-slate-600 flex-1 py-2 rounded-md">여자만</button>
+                </div>
+            </div>
+
+            <button id="start-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-4 px-4 rounded-lg text-2xl transition-transform duration-200 hover:scale-105 disabled:bg-slate-500 disabled:cursor-not-allowed">
+                자리 바꾸기 시작!
+            </button>
+            <p id="status" class="text-yellow-400 h-6"></p>
+        </div>
+
+        <!-- 자리 배치 애니메이션 화면 -->
+        <div id="assignment-screen" class="hidden">
+            <div id="countdown-overlay" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 hidden">
+                <h2 id="countdown"></h2>
+            </div>
+            <div id="desk-grid" class="grid gap-4">
+                <!-- 책상들이 동적으로 생성될 공간 -->
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const setupScreen = document.getElementById('setup-screen');
+        const assignmentScreen = document.getElementById('assignment-screen');
+        const deskGrid = document.getElementById('desk-grid');
+        const startBtn = document.getElementById('start-btn');
+        const fileInput = document.getElementById('excel-file');
+        const rowsInput = document.getElementById('rows');
+        const colsInput = document.getElementById('cols');
+        const statusEl = document.getElementById('status');
+        const countdownOverlay = document.getElementById('countdown-overlay');
+        const countdownEl = document.getElementById('countdown');
+        const genderOptionBtns = document.querySelectorAll('.gender-btn');
+
+        let students = [];
+        let seatingType = 'mixed';
+        let synth, music;
+
+        // --- 초기화 및 이벤트 리스너 ---
+
+        startBtn.disabled = true;
+
+        fileInput.addEventListener('change', handleFile);
+        
+        genderOptionBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                genderOptionBtns.forEach(b => b.classList.replace('bg-sky-500', 'bg-slate-600'));
+                btn.classList.replace('bg-slate-600', 'bg-sky-500');
+                seatingType = btn.dataset.value;
+                validateInputs();
+            });
+        });
+
+        startBtn.addEventListener('click', async () => {
+            await Tone.start();
+            initializeAudio();
+            startAssignment();
+        });
+        
+        // --- 오디오 설정 ---
+
+        function initializeAudio() {
+            synth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'fatsawtooth' },
+                envelope: { attack: 0.01, decay: 0.2, sustain: 0.1, release: 0.5 },
+            }).toDestination();
+            
+            const aMinorScale = ["A3", "B3", "C4", "D4", "E4", "F4", "G4", "A4"];
+            let step = 0;
+            music = new Tone.Loop(time => {
+                const note = aMinorScale[step % aMinorScale.length];
+                synth.triggerAttackRelease(note, "16n", time);
+                step++;
+            }, "8n").start(0);
+        }
+
+        function playSound(note, duration) {
+            const soundSynth = new Tone.Synth({
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.005, decay: 0.1, sustain: 0.3, release: 1 },
+            }).toDestination();
+            soundSynth.triggerAttackRelease(note, duration);
+        }
+
+        // --- 기능 함수 ---
+        
+        function validateInputs() {
+            const rows = parseInt(rowsInput.value, 10);
+            const cols = parseInt(colsInput.value, 10);
+            const totalDesks = rows * cols;
+            
+            if (students.length === 0) {
+                statusEl.textContent = "학생 명렬 파일을 업로드해주세요.";
+                startBtn.disabled = true;
+                return;
+            }
+
+            const selectedStudents = filterStudentsByGender(students, seatingType);
+
+            if (selectedStudents.length === 0) {
+                statusEl.textContent = "선택된 유형의 학생이 없습니다.";
+                startBtn.disabled = true;
+            } else if (totalDesks < selectedStudents.length) {
+                statusEl.textContent = `책상 수(${totalDesks})가 학생 수(${selectedStudents.length})보다 적습니다.`;
+                startBtn.disabled = true;
+            } else {
+                statusEl.textContent = `${selectedStudents.length}명의 학생을 ${totalDesks}개의 자리에 배치합니다.`;
+                startBtn.disabled = false;
+            }
+        }
+        
+        function handleFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: ['name', 'gender'] });
+                
+                students = jsonData.filter(s => s.name && s.gender && (s.gender === '남' || s.gender === '여'));
+                
+                if(students.length > 0) {
+                   validateInputs();
+                } else {
+                    statusEl.textContent = "파일을 읽었지만 유효한 학생 정보가 없습니다. A열=이름, B열=성별 형식 확인!";
+                    startBtn.disabled = true;
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        
+        function filterStudentsByGender(allStudents, type) {
+            if (type === 'male') return allStudents.filter(s => s.gender === '남');
+            if (type === 'female') return allStudents.filter(s => s.gender === '여');
+            return allStudents;
+        }
+
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        async function startAssignment() {
+            setupScreen.classList.add('hidden');
+            assignmentScreen.classList.remove('hidden');
+
+            const rows = parseInt(rowsInput.value, 10);
+            const cols = parseInt(colsInput.value, 10);
+            const totalDesks = rows * cols;
+
+            deskGrid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+            
+            let deskElements = [];
+            for (let i = 0; i < totalDesks; i++) {
+                const desk = document.createElement('div');
+                desk.classList.add('desk', 'h-24', 'md:h-32');
+                desk.innerHTML = `
+                    <div class="desk-inner">
+                        <div class="desk-front"></div>
+                        <div class="desk-back"></div>
+                    </div>
+                `;
+                deskGrid.appendChild(desk);
+                deskElements.push(desk);
+            }
+
+            // 카운트다운
+            countdownOverlay.classList.remove('hidden');
+            for (let i = 5; i > 0; i--) {
+                countdownEl.textContent = i;
+                playSound('G5', '0.2');
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            countdownEl.textContent = "START!";
+            playSound('C6', '0.5');
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            countdownOverlay.classList.add('hidden');
+            
+            // 음악 시작 및 긴장감 고조
+            Tone.Transport.start();
+            Tone.Transport.bpm.rampTo(240, 5);
+            
+            const studentsToAssign = shuffleArray([...filterStudentsByGender(students, seatingType)]);
+            const deskOrder = shuffleArray([...Array(totalDesks).keys()]);
+            
+            let assignedCount = 0;
+
+            for (const deskIndex of deskOrder) {
+                if(assignedCount >= studentsToAssign.length) break;
+
+                const targetDesk = deskElements[deskIndex];
+                
+                // 스포트라이트 애니메이션
+                let spotlightIndex = Math.floor(Math.random() * totalDesks);
+                const spotlightDuration = 100 + Math.max(0, 300 - assignedCount * 10);
+                const spotlightRounds = 5 + Math.floor(Math.random() * 5);
+                
+                for(let i=0; i<spotlightRounds; i++) {
+                    deskElements[spotlightIndex].classList.remove('spotlight');
+                    spotlightIndex = (spotlightIndex + 1) % totalDesks;
+                    if (deskElements[spotlightIndex].classList.contains('flipped')) {
+                        spotlightIndex = (spotlightIndex + 1) % totalDesks; // 이미 배정된 자리는 건너뛰기
+                    }
+                    deskElements[spotlightIndex].classList.add('spotlight');
+                    playSound('C#5', '16n');
+                    await new Promise(r => setTimeout(r, spotlightDuration));
+                }
+                
+                // 최종 선택까지 뜸들이기
+                const finalSpotlightRounds = 5 + Math.floor(Math.random() * 5);
+                for(let i=0; i < finalSpotlightRounds; i++){
+                    deskElements.forEach(d => d.classList.remove('spotlight'));
+                    let randomDeskIndex = Math.floor(Math.random() * totalDesks);
+                    while(deskElements[randomDeskIndex].classList.contains('flipped')){
+                        randomDeskIndex = Math.floor(Math.random() * totalDesks);
+                    }
+                    deskElements[randomDeskIndex].classList.add('spotlight');
+                    playSound('D5', '16n');
+                    await new Promise(r => setTimeout(r, 50));
+                }
+
+
+                deskElements.forEach(d => d.classList.remove('spotlight'));
+                targetDesk.classList.add('spotlight');
+                await new Promise(r => setTimeout(r, 300));
+
+                const student = studentsToAssign[assignedCount];
+                const deskBack = targetDesk.querySelector('.desk-back');
+                deskBack.textContent = student.name;
+                if (student.gender === '남') {
+                    deskBack.style.backgroundColor = '#60a5fa'; // blue-400
+                } else {
+                    deskBack.style.backgroundColor = '#f87171'; // red-400
+                }
+                
+                targetDesk.classList.add('flipped');
+                playSound('G5', '0.2');
+                targetDesk.classList.remove('spotlight');
+                
+                assignedCount++;
+                 await new Promise(r => setTimeout(r, 500));
+            }
+            
+            // 음악 종료
+            music.stop();
+            Tone.Transport.stop();
+            synth.releaseAll();
+            playSound('C6', '1');
+            
+            // 완료 메시지
+            statusEl.textContent = "자리 배치가 완료되었습니다!";
+            assignmentScreen.appendChild(statusEl); // 메시지를 배치 화면으로 이동
+        }
+
+    </script>
+</body>
+</html>
